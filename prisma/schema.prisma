@@ -1,0 +1,394 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== MULTI-TENANT MODELS ====================
+
+model Store {
+  id            String   @id @default(cuid())
+  slug          String   @unique
+  name          String
+  description   String?
+  logo          String?
+  phone         String?
+  email         String?
+  whatsapp      String?
+  instagram     String?
+  facebook      String?
+  isActive      Boolean  @default(true)
+  primaryColor  String?  @default("#F59E0B")
+
+  ownerId       String
+  owner         User     @relation("StoreOwner", fields: [ownerId], references: [id])
+
+  raffles       Raffle[]
+  purchases     Purchase[]
+  commissions   Commission[]
+  billingPeriods BillingPeriod[]
+
+  // E-commerce
+  products          Product[]
+  productCategories ProductCategory[]
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([slug])
+  @@index([ownerId])
+}
+
+model Commission {
+  id            String   @id @default(cuid())
+
+  storeId       String
+  store         Store    @relation(fields: [storeId], references: [id])
+
+  purchaseId    String   @unique
+  purchase      Purchase @relation(fields: [purchaseId], references: [id])
+
+  saleAmount    Float
+  rate          Float    @default(0.05)
+  amount        Float
+  status        CommissionStatus @default(PENDING)
+  billingPeriod String?
+  paidAt        DateTime?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([billingPeriod])
+  @@index([status])
+}
+
+model BillingPeriod {
+  id              String   @id @default(cuid())
+  period          String   // Format: "YYYY-MM"
+
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id])
+
+  totalSales      Float    @default(0)
+  totalCommission Float    @default(0)
+  status          BillingStatus @default(OPEN)
+
+  closedAt        DateTime?
+  paidAt          DateTime?
+  paymentNote     String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([storeId, period])
+  @@index([storeId])
+  @@index([period])
+}
+
+// ==================== EXISTING MODELS (MODIFIED) ====================
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  password          String?   // Null for OAuth-only users
+  name              String
+  phone             String?
+  image             String?   // Profile image from OAuth
+  balance           Float     @default(0)
+  role              UserRole  @default(USER)
+  resetToken        String?
+  resetTokenExpires DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // OAuth accounts
+  accounts          Account[]
+
+  purchases         Purchase[]
+  wonRaffles        Raffle[]  @relation("RaffleWinner")
+  ownedStores       Store[]   @relation("StoreOwner")
+
+  // E-commerce
+  productReservations ProductReservation[]
+  productReviews      ProductReview[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          String  // google, facebook, etc.
+  providerAccountId String
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Raffle {
+  id            String   @id @default(cuid())
+  name          String
+  description   String?
+  prize         String
+  prizeImage    String?
+  price         Float
+  currency      String   @default("MXN")
+  totalNumbers  Int      @default(100)
+  maxPerUser    Int      @default(10)
+  status        RaffleStatus @default(ACTIVE)
+  drawDate      DateTime?
+  winningNumber Int?
+  winnerId      String?
+  winner        User?    @relation("RaffleWinner", fields: [winnerId], references: [id])
+  completedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Multi-tenant: cada rifa pertenece a una tienda
+  storeId       String?
+  store         Store?   @relation(fields: [storeId], references: [id])
+
+  numbers       RaffleNumber[]
+  purchases     Purchase[]
+
+  @@index([storeId])
+}
+
+model RaffleNumber {
+  id          String   @id @default(cuid())
+  number      Int
+  status      NumberStatus @default(AVAILABLE)
+  reservedAt  DateTime?
+  reservedUntil DateTime?
+
+  raffleId    String
+  raffle      Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+
+  purchaseId  String?
+  purchase    Purchase? @relation(fields: [purchaseId], references: [id])
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([raffleId, number])
+}
+
+model Purchase {
+  id              String   @id @default(cuid())
+  buyerName       String
+  buyerEmail      String
+  buyerPhone      String?
+  totalAmount     Float
+  status          PurchaseStatus @default(COMPLETED)
+
+  raffleId        String
+  raffle          Raffle   @relation(fields: [raffleId], references: [id])
+
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id])
+
+  // Multi-tenant: cada compra se asocia a una tienda
+  storeId         String?
+  store           Store?   @relation(fields: [storeId], references: [id])
+
+  numbers         RaffleNumber[]
+  commission      Commission?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([storeId])
+}
+
+// ==================== E-COMMERCE MODELS ====================
+
+model Product {
+  id            String   @id @default(cuid())
+  name          String
+  slug          String
+  description   String?
+  price         Float
+  comparePrice  Float?              // Precio anterior (para descuentos)
+  currency      String   @default("MXN")
+
+  storeId       String
+  store         Store    @relation(fields: [storeId], references: [id])
+
+  categoryId    String?
+  category      ProductCategory? @relation(fields: [categoryId], references: [id])
+
+  isActive      Boolean  @default(true)
+  isFeatured    Boolean  @default(false)
+
+  images        ProductImage[]
+  variants      ProductVariant[]
+  reservations  ProductReservation[]
+  reviews       ProductReview[]
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([storeId, slug])
+  @@index([storeId])
+  @@index([categoryId])
+}
+
+model ProductCategory {
+  id        String    @id @default(cuid())
+  name      String
+  slug      String
+  storeId   String
+  store     Store     @relation(fields: [storeId], references: [id])
+  products  Product[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([storeId, slug])
+  @@index([storeId])
+}
+
+model ProductImage {
+  id         String   @id @default(cuid())
+  url        String
+  alt        String?
+  order      Int      @default(0)
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+}
+
+model ProductVariant {
+  id          String   @id @default(cuid())
+  name        String                // Ej: "Rojo - M", "Azul - L"
+  sku         String?
+  price       Float?                // Precio específico (null = usa precio base)
+  stock       Int      @default(0)
+
+  size        String?               // Talla
+  color       String?               // Color
+  colorHex    String?               // Código hex del color
+
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  reservations ProductReservation[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([productId])
+}
+
+model ProductReservation {
+  id            String   @id @default(cuid())
+
+  productId     String
+  product       Product  @relation(fields: [productId], references: [id])
+
+  variantId     String?
+  variant       ProductVariant? @relation(fields: [variantId], references: [id])
+
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+
+  quantity      Int      @default(1)
+  status        ReservationStatus @default(PENDING)
+
+  buyerName     String
+  buyerPhone    String
+  buyerEmail    String?
+  notes         String?
+
+  confirmedAt   DateTime?
+  cancelledAt   DateTime?
+  completedAt   DateTime?
+
+  review        ProductReview?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([productId])
+  @@index([userId])
+  @@index([status])
+}
+
+model ProductReview {
+  id            String   @id @default(cuid())
+
+  productId     String
+  product       Product  @relation(fields: [productId], references: [id])
+
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+
+  reservationId String   @unique    // Vinculado a una reserva completada
+  reservation   ProductReservation @relation(fields: [reservationId], references: [id])
+
+  rating        Int                 // 1-5 estrellas
+  title         String?
+  comment       String?
+
+  isVerified    Boolean  @default(true) // Compra verificada
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([productId, userId])     // Un usuario, una reseña por producto
+  @@index([productId])
+}
+
+// ==================== ENUMS ====================
+
+enum ReservationStatus {
+  PENDING       // Reserva creada, esperando confirmación del vendedor
+  CONFIRMED     // Vendedor confirmó, coordinar entrega
+  COMPLETED     // Entregado
+  CANCELLED     // Cancelada
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  USER
+}
+
+enum RaffleStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum NumberStatus {
+  AVAILABLE
+  RESERVED
+  SOLD
+}
+
+enum PurchaseStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum CommissionStatus {
+  PENDING
+  INVOICED
+  PAID
+}
+
+enum BillingStatus {
+  OPEN
+  CLOSED
+  PAID
+}

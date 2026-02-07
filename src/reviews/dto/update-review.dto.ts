@@ -1,0 +1,17 @@
+import { IsNumber, IsOptional, IsString, Min, Max } from 'class-validator';
+
+export class UpdateReviewDto {
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(5)
+  rating?: number;
+
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  comment?: string;
+}
